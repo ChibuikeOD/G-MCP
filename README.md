@@ -10,19 +10,19 @@ With G-MCP, an AI agent can build features, inspect live scenes, execute GDScrip
 
 ---
 
-## 🚀 Key Features & Capabilities
+## Key Features & Capabilities
 
-* **🧠 Runtime Debugging & Introspection:** Inspect the running scene tree, read or modify live node properties, invoke methods, connect or disconnect signals, serialize state, and monitor performance.
-* **🎮 Input Emulation & Automated Playtesting:** Synthesize keyboard, mouse, gamepad, and touch events (including scroll and drag) or run scripted input sequences. Use this to drive gameplay automation and testing.
-* **⚡ Dynamic GDScript Execution (`eval`):** Write and run arbitrary GDScript snippets on the running game instance dynamically, and retrieve the returned results.
-* **📸 Visual Agent Vision:** Capture screenshots of the running game window, the Godot editor, or the full desktop monitor, returning base64 images directly to your agent's vision pipeline.
-* **🛠️ Scene & Resource Editing:** Create/read scene files (`.tscn`), add/remove/rename/reparent nodes, instance PackedScenes, update node groups, and query the Godot `ClassDB` API.
-* **📂 Filesystem & Workspace Mapping:** Map project directories, read/edit scripts, validate script syntax, and rescan the Godot filesystem from the server.
-* **🌐 Web Asset Integration:** Search and download game assets directly from Kenney.nl, OpenGameArt, itch.io, and auto-extract ZIP archives into your project.
+* **Runtime Debugging & Introspection:** Inspect the running scene tree, read or modify live node properties, invoke methods, connect or disconnect signals, serialize state, and monitor performance.
+* **Input Emulation & Automated Playtesting:** Synthesize keyboard, mouse, gamepad, and touch events (including scroll and drag) or run scripted input sequences. Use this to drive gameplay automation and testing.
+* **Dynamic GDScript Execution (`eval`):** Write and run arbitrary GDScript snippets on the running game instance dynamically, and retrieve the returned results.
+* **Visual Agent Vision:** Capture screenshots of the running game window, the Godot editor, or the full desktop monitor, returning base64 images directly to your agent's vision pipeline.
+* **Scene & Resource Editing:** Create/read scene files (`.tscn`), add/remove/rename/reparent nodes, instance PackedScenes, update node groups, and query the Godot `ClassDB` API.
+* **Filesystem & Workspace Mapping:** Map project directories, read/edit scripts, validate script syntax, and rescan the Godot filesystem from the server.
+* **Web Asset Integration:** Search and download game assets directly from Kenney.nl, OpenGameArt, itch.io, and auto-extract ZIP archives into your project.
 
 ---
 
-## 🏗️ Architecture & Dual-Execution Modes
+## Architecture & Dual-Execution Modes
 
 G-MCP operates as a **hybrid server** to provide maximum reliability, whether the game is actively running, open in the editor, or closed:
 
@@ -48,7 +48,7 @@ graph TD
 
 ---
 
-## 📋 Compatibility & Requirements
+## Compatibility & Requirements
 
 * **Godot Engine:** Godot 4.0 - 4.3+ (Core compatibility optimized for Godot 4.x).
 * **MCP Clients:** Fully compatible with Claude Desktop, Cursor, VS Code, and any system supporting the Model Context Protocol.
@@ -57,11 +57,11 @@ graph TD
 
 ---
 
-## 🛠️ Installation & Setup
+## Installation & Setup
 
 You can set up G-MCP automatically using our interactive configuration wizard, or perform a manual setup.
 
-### 🚀 Option 1: One-Command Automated Setup (Recommended)
+### Option 1: One-Command Automated Setup (Recommended)
 
 The easiest way to install the Godot addon and configure your coding agent is to use the interactive setup wizard. 
 
@@ -86,16 +86,16 @@ The easiest way to install the Godot addon and configure your coding agent is to
 
 ---
 
-#### 💡 Important Notes During Setup:
+#### Important Notes During Setup:
 
-* **Godot Project Path**: When the wizard asks you to *“Enter absolute path to your Godot project,”* you must specify **the exact folder on your hard drive where your `project.godot` file resides** (e.g., `C:/Users/username/Documents/MyGodotGame`).
+* **Godot Project Path**: When the wizard asks you to *"Enter absolute path to your Godot project,"* you must specify **the exact folder on your hard drive where your `project.godot` file resides** (e.g., `C:/Users/username/Documents/MyGodotGame`).
 * **Automated Addon Copying**: The setup wizard will automatically create the `addons/godot_mcp` folder inside your Godot project and copy the G-MCP Editor Addon and Autoload script directly into it.
 * **Agent Integration**: The wizard will write or merge the required configuration into your preferred coding agent (Claude Desktop, Cursor, Windsurf, Cline, or Continue).
 * **Cursor Tool Limit**: Cursor exposes roughly 40 MCP tools at once, so the wizard installs the small `g-mcp-router` plus one direct `g-mcp-workspace` server. Use the router's `call_godot_mcp_tool` for everything else.
 
 ---
 
-#### 🔄 Working on a Different Project?
+#### Working on a Different Project?
 
 If you decide to switch and work on a different Godot game project:
 
@@ -104,7 +104,7 @@ If you decide to switch and work on a different Godot game project:
 
 ---
 
-### 🎮 Enable the Plugin in Godot
+### Enable the Plugin in Godot
 
 Once the setup wizard has finished copying the files:
 
@@ -115,7 +115,7 @@ Once the setup wizard has finished copying the files:
 
 ---
 
-### 📝 Option 2: Manual Installation (Advanced)
+### Option 2: Manual Installation (Advanced)
 
 If you prefer to configure G-MCP manually:
 
@@ -154,7 +154,7 @@ Add G-MCP to your agent's configuration file:
   }
   ```
 
-## 🧰 Complete Tool Catalog
+## Complete Tool Catalog
 
 The G-MCP Server registers the following tools with the client:
 
@@ -264,7 +264,7 @@ Validate scripts and access visualizer hooks.
 
 ---
 
-## 🔍 Troubleshooting
+## Troubleshooting
 
 ### WebSocket Port Conflicts (EADDRINUSE)
 If you start the MCP server and receive a port conflict warning:
@@ -279,5 +279,5 @@ If headless tools fail with an error indicating Godot cannot be found:
 
 ---
 
-## 📄 License
+## License
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
