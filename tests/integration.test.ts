@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import { existsSync } from 'fs';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
-import { detectGodotPath } from '../src/utils.js';
+import { detectGodotPath, reserveEphemeralPort } from '../src/utils.js';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -64,15 +64,15 @@ import { WebSocket } from 'ws';
 
 describe('Gesso MCP WebSocket Bridge', () => {
   it('should handle editor connection and route tool calls', async () => {
-    // Use a non-default port to avoid conflicts
-    const bridge = new EditorBridge(6506, 5000);
+    const bridgePort = await reserveEphemeralPort();
+    const bridge = new EditorBridge(bridgePort, 5000);
     await bridge.start();
 
     try {
       expect(bridge.isConnected()).toBe(false);
 
       // Create a mock client
-      const ws = new WebSocket('ws://127.0.0.1:6506');
+      const ws = new WebSocket(`ws://127.0.0.1:${bridgePort}`);
       
       const openPromise = new Promise<void>((resolve) => ws.once('open', resolve));
       await openPromise;
@@ -134,8 +134,8 @@ describe('Gesso MCP WebSocket Bridge', () => {
       return;
     }
 
-    // Start EditorBridge on port 6507 (runtime URL connects here)
-    const bridge = new EditorBridge(6507, 5000);
+    const bridgePort = await reserveEphemeralPort();
+    const bridge = new EditorBridge(bridgePort, 5000);
     await bridge.start();
 
     let childProcess: any = null;
@@ -144,7 +144,7 @@ describe('Gesso MCP WebSocket Bridge', () => {
       expect(bridge.isRuntimeConnected()).toBe(false);
 
       // Spawn Godot in headless mode running the game scene
-      childProcess = spawn(godotPath, ['--headless', '--path', projectPath, '--mcp-port=6507'], {
+      childProcess = spawn(godotPath, ['--headless', '--path', projectPath, `--mcp-port=${bridgePort}`], {
         detached: false
       });
 
@@ -192,4 +192,3 @@ describe('Gesso MCP WebSocket Bridge', () => {
     }
   }, 20000);
 });
-

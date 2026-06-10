@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Emit .cursor/mcp.json with gesso-router + grouped ctrl-client servers.
+ * Emit .cursor/mcp.json with g-mcp-router + grouped ctrl-client servers.
  * Usage: node scripts/generate-cursor-mcp.mjs [outputPath]
  */
 import { writeFileSync } from 'fs';
@@ -11,14 +11,18 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..');
 const distIndex = join(root, 'dist', 'index.js').replace(/\\/g, '/');
 const distRouter = join(root, 'dist', 'router.js').replace(/\\/g, '/');
-const projectCwd = process.env.GESSO_PROJECT_ROOT ?? join(root, '..', 'test_project').replace(/\\/g, '/');
+const envValue = (primary, legacy) => {
+  const primaryValue = process.env[primary]?.trim();
+  return primaryValue || (legacy ? process.env[legacy]?.trim() : undefined);
+};
+const projectCwd = envValue('GODOT_MCP_PROJECT_ROOT', 'GESSO_PROJECT_ROOT') ?? join(root, '..', 'test_project').replace(/\\/g, '/');
 
 const baseEnv = {
-  GESSO_PROJECT_ROOT: projectCwd,
-  GODOT_PATH:
-    process.env.GODOT_PATH ??
-    'c:/Users/chibu/OneDrive/Documents/Gesso/Godot 4/Godot_v4.7-dev5_win64_console.exe',
-  GESSO_LOG_LEVEL: 'error',
+  GODOT_MCP_PROJECT_ROOT: projectCwd,
+  GODOT_MCP_GODOT_PATH:
+    envValue('GODOT_MCP_GODOT_PATH', 'GODOT_PATH') ??
+    'C:/path/to/Godot_v4.x_console.exe',
+  GODOT_MCP_LOG_LEVEL: 'error',
 };
 
 const ALL_GROUPS = [
@@ -38,11 +42,11 @@ const ALL_GROUPS = [
 ];
 
 /** Default direct-access groups (enable at most one alongside the router). */
-const DEFAULT_ENABLED_GROUPS = ['workspace', 'scenes', 'editor'];
+const DEFAULT_ENABLED_GROUPS = ['workspace'];
 
 function buildServers(includeGroups) {
   const servers = {
-    'gesso-router': {
+    'g-mcp-router': {
       command: 'node',
       args: [distRouter],
       cwd: projectCwd,
@@ -50,14 +54,14 @@ function buildServers(includeGroups) {
     },
   };
   for (const group of includeGroups) {
-    servers[`gesso-${group}`] = {
+    servers[`g-mcp-${group}`] = {
       command: 'node',
       args: [distIndex],
       cwd: projectCwd,
       env: {
         ...baseEnv,
-        GESSO_TOOL_GROUP: group,
-        GESSO_CTRL_CLIENT: '1',
+        GODOT_MCP_TOOL_GROUP: group,
+        GODOT_MCP_CTRL_CLIENT: '1',
       },
     };
   }
@@ -72,11 +76,11 @@ const config = { mcpServers: buildServers(groups) };
 writeFileSync(outPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
 console.log(`Wrote ${outPath} (${Object.keys(config.mcpServers).length} servers)`);
 
-const examplePath = join(root, '..', '.cursor', 'mcp.gesso-all-groups.json');
+const examplePath = join(root, '..', '.cursor', 'mcp.g-mcp-all-groups.json');
 writeFileSync(
   examplePath,
   `${JSON.stringify({ mcpServers: buildServers(ALL_GROUPS) }, null, 2)}\n`,
   'utf8'
 );
 console.log(`Wrote ${examplePath} (all ${ALL_GROUPS.length} group servers — enable selectively)`);
-console.log('Stay under ~40 tools: keep gesso-router on; enable at most one gesso-<group>, or use call_gesso_tool only.');
+console.log('Stay under ~40 tools: keep g-mcp-router on; enable at most one g-mcp-<group>, or use call_godot_mcp_tool only.');

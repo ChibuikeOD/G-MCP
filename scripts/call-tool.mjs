@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Invoke a Gesso MCP tool via the persistent bridge daemon (default) or one-shot stdio MCP.
+ * Invoke a G-MCP tool via the persistent bridge daemon (default) or one-shot stdio MCP.
  *
  * Usage:
  *   node scripts/call-tool.mjs <toolName> [jsonArgs]
@@ -9,8 +9,8 @@
  * Options (env or flags):
  *   --stdio              Spawn a one-shot MCP server (legacy; may disrupt port 6505)
  *   --no-daemon          Fail if bridge daemon is not already running
- *   --port <n>           WebSocket bridge port (GESSO_PORT)
- *   --ctrl-port <n>      Control plane port (GESSO_CTRL_PORT, default 6506)
+ *   --port <n>           WebSocket bridge port (GODOT_MCP_PORT)
+ *   --ctrl-port <n>      Control plane port (GODOT_MCP_CTRL_PORT, default 6506)
  */
 import { readFileSync, existsSync } from 'fs';
 import { dirname, join } from 'path';
@@ -24,6 +24,11 @@ import {
   waitForControlServer,
   DEFAULT_CTRL_PORT,
 } from '../dist/bridge-control.js';
+
+const envValue = (primary, legacy) => {
+  const primaryValue = process.env[primary]?.trim();
+  return primaryValue || (legacy ? process.env[legacy]?.trim() : undefined);
+};
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -43,16 +48,19 @@ function parseCli(argv) {
 
 async function invokeViaStdio(toolName, args, projectRoot, godotPath) {
   const serverEntry = join(__dirname, '..', 'dist', 'index.js');
+  const env = {
+    ...process.env,
+    GODOT_MCP_PROJECT_ROOT: projectRoot,
+  };
+  if (godotPath) {
+    env.GODOT_MCP_GODOT_PATH = godotPath;
+  }
+
   const transport = new StdioClientTransport({
     command: 'node',
     args: [serverEntry],
     cwd: projectRoot,
-    env: {
-      ...process.env,
-      GESSO_PROJECT_ROOT: projectRoot,
-      GODOT_PATH: godotPath,
-      ...(process.env.GESSO_PORT ? {} : {}),
-    },
+    env,
   });
   const client = new Client({ name: 'gesso-call-tool', version: '1.0.0' }, { capabilities: {} });
   try {
@@ -75,9 +83,9 @@ async function ensureDaemon(projectRoot, bridgePort, ctrlPort) {
     cwd: projectRoot,
     env: {
       ...process.env,
-      GESSO_PROJECT_ROOT: projectRoot,
-      GESSO_PORT: String(bridgePort),
-      GESSO_CTRL_PORT: String(ctrlPort),
+      GODOT_MCP_PROJECT_ROOT: projectRoot,
+      GODOT_MCP_PORT: String(bridgePort),
+      GODOT_MCP_CTRL_PORT: String(ctrlPort),
     },
   });
   child.unref();
@@ -108,15 +116,13 @@ async function main() {
   }
 
   const projectRoot =
-    process.env.GESSO_PROJECT_ROOT ?? join(__dirname, '..', '..', 'test_project');
-  const godotPath =
-    process.env.GODOT_PATH ??
-    'c:/Users/chibu/OneDrive/Documents/Gesso/Godot 4/Godot_v4.7-dev5_win64_console.exe';
-  const bridgePort = parseInt(flags.port ?? process.env.GESSO_PORT ?? '6505', 10);
-  const ctrlPort = parseInt(flags.ctrlPort ?? process.env.GESSO_CTRL_PORT ?? String(DEFAULT_CTRL_PORT), 10);
+    envValue('GODOT_MCP_PROJECT_ROOT', 'GESSO_PROJECT_ROOT') ?? join(__dirname, '..', '..', 'test_project');
+  const godotPath = envValue('GODOT_MCP_GODOT_PATH', 'GODOT_PATH');
+  const bridgePort = parseInt(flags.port ?? envValue('GODOT_MCP_PORT', 'GESSO_PORT') ?? '6505', 10);
+  const ctrlPort = parseInt(flags.ctrlPort ?? envValue('GODOT_MCP_CTRL_PORT', 'GESSO_CTRL_PORT') ?? String(DEFAULT_CTRL_PORT), 10);
 
-  if (!flags.port) process.env.GESSO_PORT = String(bridgePort);
-  if (!flags.ctrlPort) process.env.GESSO_CTRL_PORT = String(ctrlPort);
+  if (!flags.port) process.env.GODOT_MCP_PORT = String(bridgePort);
+  if (!flags.ctrlPort) process.env.GODOT_MCP_CTRL_PORT = String(ctrlPort);
 
   const args = JSON.parse(argsJson);
 

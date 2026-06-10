@@ -17,7 +17,7 @@ import {
 import { fileURLToPath } from 'url';
 import { dirname, join, normalize, resolve, extname } from 'path';
 import { existsSync, readFileSync, writeFileSync, readdirSync, mkdirSync, unlinkSync, renameSync, createWriteStream, rmSync } from 'fs';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { Readable } from 'stream';
 import { createServer } from 'http';
@@ -38,6 +38,10 @@ import {
   releaseStaleGessoServerOnPort,
   isPortInUse,
   gessoLog,
+  envValue,
+  checkProcessRunning,
+  checkPortStatus,
+  sameModulePath,
 } from './utils.js';
 
 const DEFAULT_PRESETS: Record<string, { platform: string, name: string, export_path: string, options: Record<string, any> }> = {
@@ -346,10 +350,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const TOOL_GROUP_ID = getActiveToolGroupId();
-const IS_CTRL_CLIENT = process.env.GESSO_CTRL_CLIENT === '1' || process.env.GESSO_CTRL_CLIENT === 'true';
-const SERVER_NAME = TOOL_GROUP_ID ? `gesso-${TOOL_GROUP_ID}` : 'gesso-mcp-server';
+const CTRL_CLIENT_ENV = envValue('GODOT_MCP_CTRL_CLIENT', 'GESSO_CTRL_CLIENT');
+const IS_CTRL_CLIENT = CTRL_CLIENT_ENV === '1' || CTRL_CLIENT_ENV === 'true';
+const SERVER_NAME = TOOL_GROUP_ID ? `g-mcp-${TOOL_GROUP_ID}` : 'g-mcp-server';
 const SERVER_VERSION = '0.1.0';
-const WEBSOCKET_PORT = process.env.GESSO_PORT ? parseInt(process.env.GESSO_PORT, 10) : 6505;
+const WEBSOCKET_PORT = envValue('GODOT_MCP_PORT', 'GESSO_PORT') ? parseInt(envValue('GODOT_MCP_PORT', 'GESSO_PORT')!, 10) : 6505;
 
 const PROJECT_ROOT = resolveProjectRoot(SERVER_NAME);
 let godotPath: string | null = null;
@@ -365,7 +370,7 @@ async function executeHeadlessOperation(
   if (!godotPath) {
     godotPath = await detectGodotPath(PROJECT_ROOT);
     if (!godotPath) {
-      throw new Error('Could not find a valid Godot executable path. Make sure Godot is installed or set GODOT_PATH.');
+      throw new Error('Could not find a valid Godot executable path. Make sure Godot is installed or set GODOT_MCP_GODOT_PATH (legacy GODOT_PATH is also supported).');
     }
   }
 
@@ -824,7 +829,7 @@ async function handleFsTool(name: string, args: any): Promise<any> {
         if (!godotPath) {
           godotPath = await detectGodotPath(PROJECT_ROOT);
           if (!godotPath) {
-            return { error: 'Could not find a valid Godot executable path. Make sure Godot is installed or set GODOT_PATH.' };
+            return { error: 'Could not find a valid Godot executable path. Make sure Godot is installed or set GODOT_MCP_GODOT_PATH (legacy GODOT_PATH is also supported).' };
           }
         }
 
@@ -2015,14 +2020,152 @@ async function handleMediaTool(name: string, args: any): Promise<any> {
       return null;
   }
 }
+let jepaProcess: any = null;
+let activeJepaUrl = envValue('GODOT_MCP_JEPA_URL', 'GESSO_JEPA_URL') || 'http://localhost:8765';
+
+// Ensure the background service is cleaned up when this process exits
+process.on('exit', () => {
+  if (jepaProcess) {
+    try {
+      jepaProcess.kill();
+    } catch (_) {}
+  }
+});
+
 async function handleJepaTool(name: string, args: any): Promise<any> {
   if (!name.startsWith('jepa_')) {
     return null;
   }
 
-  const jepaUrl = process.env.GESSO_JEPA_URL || 'http://localhost:8765';
+  const jepaUrl = activeJepaUrl;
 
   switch (name) {
+    case 'jepa_start_service': {
+      try {
+        const port = typeof args.port === 'number' ? args.port : 8765;
+        const jepaUrlForStart = `http://localhost:${port}`;
+        
+        // 1. Check if already running and healthy
+        try {
+          const response = await fetch(`${jepaUrlForStart}/health`, {
+            method: 'GET',
+            headers: { 'Accept': 'application/json' },
+            signal: AbortSignal.timeout(1500)
+          });
+          if (response.ok) {
+            activeJepaUrl = jepaUrlForStart;
+            return {
+              success: true,
+              message: `V-JEPA service is already running and healthy on port ${port}.`,
+              already_running: true
+            };
+          }
+        } catch (_) {
+          // Ignore error and proceed to start service
+        }
+
+        // 2. Locate service script robustly
+        let serviceScript = join(PROJECT_ROOT, 'vjepa-service', 'jepa_service.py');
+        let serviceCwd = join(PROJECT_ROOT, 'vjepa-service');
+        if (!existsSync(serviceScript)) {
+          const parentDir = dirname(PROJECT_ROOT);
+          const parentScript = join(parentDir, 'vjepa-service', 'jepa_service.py');
+          if (existsSync(parentScript)) {
+            serviceScript = parentScript;
+            serviceCwd = join(parentDir, 'vjepa-service');
+          } else {
+            return { error: `V-JEPA service script not found at expected path: ${serviceScript} or parent directory path: ${parentScript}` };
+          }
+        }
+
+        // 3. Spawn process
+        const pythonPath = args.python_path || 'python';
+        gessoLog('info', SERVER_NAME, `Starting V-JEPA service on port ${port} using ${pythonPath}...`);
+        
+        const env = { ...process.env, GODOT_MCP_JEPA_PORT: String(port), GESSO_JEPA_PORT: String(port) };
+        jepaProcess = spawn(pythonPath, [serviceScript], {
+          cwd: serviceCwd,
+          env,
+          stdio: 'pipe',
+          detached: false
+        });
+
+        // Log stdout and stderr
+        jepaProcess.stdout?.on('data', (data: Buffer) => {
+          gessoLog('info', 'jepa-service', data.toString().trim());
+        });
+
+        jepaProcess.stderr?.on('data', (data: Buffer) => {
+          gessoLog('warn', 'jepa-service', data.toString().trim());
+        });
+
+        jepaProcess.on('error', (err: any) => {
+          gessoLog('error', 'jepa-service', `Process error: ${err.message}`);
+        });
+
+        jepaProcess.on('exit', (code: number | null) => {
+          gessoLog('info', 'jepa-service', `Process exited with code ${code}`);
+          jepaProcess = null;
+        });
+
+        // 4. Wait for it to become healthy (poll for up to 10 seconds)
+        let isHealthy = false;
+        for (let attempt = 0; attempt < 20; attempt++) {
+          await new Promise((r) => setTimeout(r, 500));
+          try {
+            const response = await fetch(`${jepaUrlForStart}/health`, {
+              method: 'GET',
+              headers: { 'Accept': 'application/json' },
+              signal: AbortSignal.timeout(1000)
+            });
+            if (response.ok) {
+              isHealthy = true;
+              break;
+            }
+          } catch (_) {
+            // Not ready yet
+          }
+          if (!jepaProcess) {
+            break;
+          }
+        }
+
+        if (isHealthy) {
+          activeJepaUrl = jepaUrlForStart;
+          return {
+            success: true,
+            message: `V-JEPA service successfully started on port ${port}.`,
+            already_running: false
+          };
+        } else {
+          if (!jepaProcess) {
+            return { error: 'V-JEPA service failed to start. Process exited immediately. Check logs.' };
+          }
+          activeJepaUrl = jepaUrlForStart;
+          return {
+            success: true,
+            message: `V-JEPA service was started on port ${port} but health check timed out. It may still be loading weights.`,
+            already_running: false
+          };
+        }
+      } catch (err: any) {
+        return { error: `Failed to start V-JEPA service: ${err.message}` };
+      }
+    }
+
+    case 'jepa_stop_service': {
+      if (!jepaProcess) {
+        return { success: true, message: 'No V-JEPA service process is running.' };
+      }
+      try {
+        gessoLog('info', SERVER_NAME, 'Stopping V-JEPA service...');
+        jepaProcess.kill();
+        jepaProcess = null;
+        return { success: true, message: 'V-JEPA service process was stopped.' };
+      } catch (err: any) {
+        return { error: `Failed to stop V-JEPA service process: ${err.message}` };
+      }
+    }
     case 'jepa_get_status': {
       try {
         const response = await fetch(`${jepaUrl}/health`, {
@@ -2172,8 +2315,8 @@ async function handleJepaTool(name: string, args: any): Promise<any> {
 
         const latent = encodeRes.latent;
 
-        // Save to .gesso/baselines/<baselineName>.json in PROJECT_ROOT
-        const baselineDir = join(PROJECT_ROOT, '.gesso', 'baselines');
+        // Save to .godot_mcp/baselines/<baselineName>.json in PROJECT_ROOT
+        const baselineDir = join(PROJECT_ROOT, '.godot_mcp', 'baselines');
         if (!existsSync(baselineDir)) {
           mkdirSync(baselineDir, { recursive: true });
         }
@@ -2208,7 +2351,7 @@ async function handleJepaTool(name: string, args: any): Promise<any> {
         const baselineName = args.baseline_name || args.baselineName;
         const threshold = typeof args.threshold === 'number' ? args.threshold : 0.95;
 
-        const baselineFile = join(PROJECT_ROOT, '.gesso', 'baselines', `${baselineName}.json`);
+        const baselineFile = join(PROJECT_ROOT, '.godot_mcp', 'baselines', `${baselineName}.json`);
         if (!existsSync(baselineFile)) {
           return { error: `Baseline file not found at: ${baselineFile}. Run jepa_save_baseline first.` };
         }
@@ -2442,9 +2585,31 @@ export async function handleToolCall(name: string, toolArgs: Record<string, unkn
       contextStr = readFileSync(mdPath, 'utf8');
       source = 'ai_context.md';
     } else {
-      return createErrorResponse('No AI context cache file found. Open Godot editor with the Gesso AI module active to generate it.');
+        return createErrorResponse('No AI context cache file found. Open the Godot editor with a compatible AI-context plugin active to generate it.');
     }
     return { content: [{ type: 'text', text: JSON.stringify({ ok: true, context: contextStr, source }, null, 2) }] };
+  }
+
+  if (name === 'check_process') {
+    try {
+      const filter = typeof normalizedArgs.processName === 'string' ? normalizedArgs.processName : 'godot';
+      const processes = await checkProcessRunning(filter);
+      return { content: [{ type: 'text', text: JSON.stringify(processes, null, 2) }] };
+    } catch (err: any) {
+      return createErrorResponse(`Failed to check processes: ${err.message}`);
+    }
+  }
+
+  if (name === 'check_connections') {
+    try {
+      const portList = Array.isArray(normalizedArgs.ports)
+        ? (normalizedArgs.ports as number[])
+        : [6505, 6506];
+      const connections = await checkPortStatus(portList);
+      return { content: [{ type: 'text', text: JSON.stringify(connections, null, 2) }] };
+    } catch (err: any) {
+      return createErrorResponse(`Failed to check connections: ${err.message}`);
+    }
   }
 
   // 1. Direct Node-based Filesystem Tools (instant execution, works offline/online)
@@ -2508,6 +2673,60 @@ export async function handleToolCall(name: string, toolArgs: Record<string, unkn
   }
   if (editorOnlyTools.has(name)) {
     return createErrorResponse(`The tool '${name}' requires the Godot editor to be open and connected.`);
+  }
+  if (name === 'validate_script') {
+    try {
+      if (!godotPath) {
+        godotPath = await detectGodotPath(PROJECT_ROOT);
+      }
+      if (!godotPath) {
+        return createErrorResponse('Could not find a valid Godot executable path. Make sure Godot is installed or set GODOT_MCP_GODOT_PATH (legacy GODOT_PATH is also supported).');
+      }
+      const resPath = String(normalizedArgs.path || '');
+      const absPath = resPath.startsWith('res://')
+        ? join(PROJECT_ROOT, resPath.substring(6))
+        : join(PROJECT_ROOT, resPath);
+      
+      if (!existsSync(absPath)) {
+        return createErrorResponse(`Script file does not exist: ${resPath}`);
+      }
+
+      gessoLog('info', SERVER_NAME, `Headless validate_script for ${absPath} using --check-only`);
+      
+      let stdout = '';
+      let stderr = '';
+      let exitCode = 0;
+      try {
+        const execRes = await execFileAsync(godotPath, ['--headless', '--check-only', '-s', absPath], { timeout: 10000, windowsHide: true });
+        stdout = execRes.stdout;
+        stderr = execRes.stderr;
+      } catch (err: any) {
+        stdout = err.stdout || '';
+        stderr = err.stderr || '';
+        exitCode = err.code || 1;
+      }
+
+      const isValid = exitCode === 0;
+      let errorMsg = 'Script is valid';
+      
+      if (!isValid) {
+        const combined = (stdout + '\n' + stderr).trim();
+        const lines = combined.split('\n');
+        const errorLines = lines.filter(l => l.includes('Parse Error:') || l.includes('SCRIPT ERROR:') || l.includes('ERROR:'));
+        errorMsg = errorLines.length > 0 ? errorLines.join('\n') : `Script has syntax errors (Exit code: ${exitCode})`;
+      }
+
+      const output = {
+        valid: isValid,
+        path: resPath,
+        error_code: exitCode,
+        message: errorMsg
+      };
+
+      return { content: [{ type: 'text', text: JSON.stringify(output, null, 2) }] };
+    } catch (err: any) {
+      return createErrorResponse(`Headless script validation failed: ${err.message}`);
+    }
   }
 
   // Map to headless operation scripts
@@ -2574,20 +2793,20 @@ export async function ensureBridgeStarted(options?: { releaseStale?: boolean }):
     if (await isPortInUse(WEBSOCKET_PORT)) {
       if (releaseStale) {
         // Expected when Cursor restarts MCP; keep at debug — stderr shows as [error] in Cursor.
-        gessoLog('debug', SERVER_NAME, `Port ${WEBSOCKET_PORT} in use — stopping stale Gesso MCP server...`);
+        gessoLog('debug', SERVER_NAME, `Port ${WEBSOCKET_PORT} in use - stopping stale G-MCP server...`);
         const released = await releaseStaleGessoServerOnPort(WEBSOCKET_PORT);
         if (await isPortInUse(WEBSOCKET_PORT)) {
           gessoLog(
             'warn',
             SERVER_NAME,
             released
-              ? `Port ${WEBSOCKET_PORT} still in use after stale cleanup — set GESSO_PORT or close the other process.`
-              : `Port ${WEBSOCKET_PORT} is in use by another app — set GESSO_PORT or close it.`
+              ? `Port ${WEBSOCKET_PORT} still in use after stale cleanup — set GODOT_MCP_PORT or close the other process.`
+              : `Port ${WEBSOCKET_PORT} is in use by another app — set GODOT_MCP_PORT or close it.`
           );
         }
       } else {
         throw new Error(
-          `Port ${WEBSOCKET_PORT} is already in use. Attach to the bridge daemon, use --stdio, or set GESSO_PORT.`
+          `Port ${WEBSOCKET_PORT} is already in use. Attach to the bridge daemon, use --stdio, or set GODOT_MCP_PORT.`
         );
       }
     }
@@ -2604,7 +2823,7 @@ export { editorBridge, PROJECT_ROOT, SERVER_NAME, SERVER_VERSION, WEBSOCKET_PORT
 // Bootstrap MCP Server
 async function main() {
   if (TOOL_GROUP_ID && !isValidGroupId(TOOL_GROUP_ID)) {
-    throw new Error(`Invalid GESSO_TOOL_GROUP="${TOOL_GROUP_ID}". See list_gesso_tool_groups in gesso-router.`);
+    throw new Error(`Invalid GODOT_MCP_TOOL_GROUP="${TOOL_GROUP_ID}". See list_godot_mcp_tool_groups in g-mcp-router.`);
   }
 
   const exposedTools = getActiveTools();
@@ -2629,7 +2848,7 @@ async function main() {
 
   const statusTool = {
     name: 'get_godot_status',
-    description: 'Check if Godot editor is connected to the Gesso MCP server.',
+    description: 'Check if the Godot editor is connected to the G-MCP server.',
     inputSchema: {
       type: 'object' as const,
       properties: {},
@@ -2661,7 +2880,7 @@ async function main() {
     if (TOOL_GROUP_ID && name !== 'get_godot_status' && !exposedToolNames.has(name)) {
       throw new McpError(
         ErrorCode.MethodNotFound,
-        `Tool "${name}" is not in group "${TOOL_GROUP_ID}". Use gesso-router or another group server.`
+        `Tool "${name}" is not in group "${TOOL_GROUP_ID}". Use g-mcp-router or another group server.`
       );
     }
 
@@ -2680,6 +2899,19 @@ async function main() {
     if (name === 'get_godot_status') {
       const status = editorBridge.getStatus();
       const live = status.connected || status.runtimeConnected;
+      
+      let activeEditorProcesses: any[] = [];
+      let editorProcessRunning = false;
+      let portStatus: any[] = [];
+      
+      try {
+        activeEditorProcesses = await checkProcessRunning('godot');
+        editorProcessRunning = activeEditorProcesses.length > 0;
+        portStatus = await checkPortStatus([WEBSOCKET_PORT, WEBSOCKET_PORT + 1]);
+      } catch (err: any) {
+        gessoLog('error', 'GodotMCP', `OS status checks failed in get_godot_status: ${err.message}`);
+      }
+
       return {
         content: [
           {
@@ -2688,6 +2920,9 @@ async function main() {
               {
                 connected: status.connected,
                 runtime_connected: status.runtimeConnected,
+                editor_process_running: editorProcessRunning,
+                active_editor_processes: activeEditorProcesses,
+                port_status: portStatus,
                 server_version: SERVER_VERSION,
                 websocket_port: WEBSOCKET_PORT,
                 tool_group: TOOL_GROUP_ID,
@@ -2717,11 +2952,19 @@ async function main() {
 }
 
 const isMainModule =
-  process.argv[1] && normalize(resolve(process.argv[1])) === normalize(__filename);
+  process.argv[1] && sameModulePath(process.argv[1], __filename);
 
 if (isMainModule) {
-  main().catch((err) => {
-    gessoLog('error', SERVER_NAME, `Startup failed: ${err}`);
-    process.exit(1);
-  });
+  if (process.argv.includes('setup')) {
+    const setupPath = './scripts/setup-agent.mjs';
+    import(setupPath).catch((err) => {
+      console.error('Failed to run setup wizard:', err);
+      process.exit(1);
+    });
+  } else {
+    main().catch((err) => {
+      gessoLog('error', SERVER_NAME, `Startup failed: ${err}`);
+      process.exit(1);
+    });
+  }
 }

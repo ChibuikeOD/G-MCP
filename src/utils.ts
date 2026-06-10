@@ -15,13 +15,31 @@ const LOG_LEVEL_RANK: Record<GessoLogLevel, number> = {
   error: 3,
 };
 
+export function envValue(primary: string, legacy?: string): string | undefined {
+  const primaryValue = process.env[primary]?.trim();
+  if (primaryValue) return primaryValue;
+  return legacy ? process.env[legacy]?.trim() || undefined : undefined;
+}
+
+export function sameModulePath(
+  candidatePath: string,
+  modulePath: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  const candidate = normalize(resolvePath(candidatePath));
+  const module = normalize(resolvePath(modulePath));
+  return platform === 'win32'
+    ? candidate.toLowerCase() === module.toLowerCase()
+    : candidate === module;
+}
+
 /** MCP servers must log to stderr; Cursor labels all stderr as [error]. Default warn keeps the panel quiet. */
 export function gessoLog(
   level: GessoLogLevel,
   scope: string,
   message: string
 ): void {
-  const configured = (process.env.GESSO_LOG_LEVEL ?? 'warn').toLowerCase() as GessoLogLevel;
+  const configured = (envValue('GODOT_MCP_LOG_LEVEL', 'GESSO_LOG_LEVEL') ?? 'warn').toLowerCase() as GessoLogLevel;
   const minRank = LOG_LEVEL_RANK[configured] ?? LOG_LEVEL_RANK.warn;
   if (LOG_LEVEL_RANK[level] < minRank) {
     return;
@@ -270,8 +288,9 @@ export async function isValidGodotPath(path: string): Promise<boolean> {
 
 export async function detectGodotPath(workspaceRoot?: string): Promise<string | null> {
   // 1. Check environment variable
-  if (process.env.GODOT_PATH) {
-    const normalized = normalize(process.env.GODOT_PATH);
+  const envGodotPath = envValue('GODOT_MCP_GODOT_PATH', 'GODOT_PATH');
+  if (envGodotPath) {
+    const normalized = normalize(envGodotPath);
     if (await isValidGodotPath(normalized)) return normalized;
   }
 
@@ -330,13 +349,13 @@ export async function detectGodotPath(workspaceRoot?: string): Promise<string | 
 
 /** Resolve Godot project folder (directory containing project.godot). */
 export function resolveProjectRoot(serverName: string): string {
-  const envRoot = process.env.GESSO_PROJECT_ROOT?.trim();
+  const envRoot = envValue('GODOT_MCP_PROJECT_ROOT', 'GESSO_PROJECT_ROOT');
   if (envRoot) {
     const resolved = resolvePath(envRoot);
     if (existsSync(join(resolved, 'project.godot'))) {
       return resolved;
     }
-    console.error(`[${serverName}] GESSO_PROJECT_ROOT has no project.godot: ${resolved}`);
+    console.error(`[${serverName}] GODOT_MCP_PROJECT_ROOT has no project.godot: ${resolved}`);
   }
 
   const cwd = process.cwd();
@@ -386,7 +405,7 @@ export async function isPortInUse(port: number, host = '127.0.0.1'): Promise<boo
 }
 
 /**
- * Stop a stale gesso-mcp-server Node process that is still listening on the
+ * Stop a stale G-MCP Node process that is still listening on the
  * WebSocket port so this instance can bind and share state with Cursor stdio.
  */
 export async function releaseStaleGessoServerOnPort(port: number): Promise<boolean> {
@@ -419,11 +438,11 @@ export async function releaseStaleGessoServerOnPort(port: number): Promise<boole
         ],
         { timeout: 5000, windowsHide: true }
       );
-      if (!cmdLine.includes('gesso-mcp-server')) {
+      if (!cmdLine.includes('gesso-mcp-server') && !cmdLine.includes('godot-mcp-server')) {
         gessoLog(
           'warn',
-          'Gesso',
-          `Port ${port} is used by PID ${pid} (not gesso-mcp-server). Close that app or set GESSO_PORT.`
+          'GodotMCP',
+          `Port ${port} is used by PID ${pid} (not G-MCP). Close that app or set GODOT_MCP_PORT.`
         );
         return false;
       }
@@ -438,4 +457,134 @@ export async function releaseStaleGessoServerOnPort(port: number): Promise<boole
 
   // Unix: best-effort lsof/fuser not implemented; caller handles EADDRINUSE
   return false;
+}
+
+export interface ProcessInfo {
+  pid: number;
+  name: string;
+  memUsage?: string;
+}
+
+export async function checkProcessRunning(filter?: string): Promise<ProcessInfo[]> {
+  const filterLower = filter ? filter.toLowerCase() : '';
+  const list: ProcessInfo[] = [];
+
+  if (process.platform === 'win32') {
+    try {
+      const { stdout } = await execFileAsync('tasklist', ['/FO', 'CSV'], { timeout: 8000, windowsHide: true });
+      const lines = stdout.split('\n');
+      for (const line of lines) {
+        if (!line.trim() || line.startsWith('"Image Name"')) continue;
+        const parts = line.split('","').map(p => p.replace(/"/g, '').trim());
+        if (parts.length >= 2) {
+          const name = parts[0];
+          const pid = parseInt(parts[1], 10);
+          const memUsage = parts[4] || undefined;
+          if (!isNaN(pid)) {
+            if (!filterLower || name.toLowerCase().includes(filterLower)) {
+              list.push({ pid, name, memUsage });
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      gessoLog('error', 'GodotMCP', `checkProcessRunning failed on Windows: ${err.message}`);
+    }
+  } else {
+    try {
+      const { stdout } = await execFileAsync('ps', ['-ax', '-o', 'pid,comm'], { timeout: 8000, windowsHide: true });
+      const lines = stdout.split('\n');
+      for (const line of lines) {
+        if (!line.trim() || line.includes('PID')) continue;
+        const trimmed = line.trim();
+        const firstSpace = trimmed.indexOf(' ');
+        if (firstSpace !== -1) {
+          const pid = parseInt(trimmed.substring(0, firstSpace).trim(), 10);
+          const name = trimmed.substring(firstSpace).trim();
+          if (!isNaN(pid)) {
+            if (!filterLower || name.toLowerCase().includes(filterLower)) {
+              list.push({ pid, name });
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      gessoLog('error', 'GodotMCP', `checkProcessRunning failed on Unix: ${err.message}`);
+    }
+  }
+
+  return list;
+}
+
+export interface PortStatusInfo {
+  port: number;
+  listening: boolean;
+  pid?: number;
+  processName?: string;
+}
+
+export async function checkPortStatus(ports: number[]): Promise<PortStatusInfo[]> {
+  const result: PortStatusInfo[] = [];
+
+  for (const port of ports) {
+    const listening = await isPortInUse(port);
+    if (!listening) {
+      result.push({ port, listening: false });
+      continue;
+    }
+
+    let pid: number | undefined;
+    let processName: string | undefined;
+
+    if (process.platform === 'win32') {
+      try {
+        const { stdout } = await execFileAsync(
+          'powershell',
+          [
+            '-NoProfile',
+            '-Command',
+            `@(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue).OwningProcess | Select-Object -First 1`,
+          ],
+          { timeout: 5000, windowsHide: true }
+        );
+        const parsedPid = parseInt(stdout.trim(), 10);
+        if (!isNaN(parsedPid) && parsedPid > 0) {
+          pid = parsedPid;
+          const { stdout: tlOut } = await execFileAsync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV'], { timeout: 5000, windowsHide: true });
+          const tlLines = tlOut.split('\n');
+          for (const line of tlLines) {
+            if (!line.trim() || line.startsWith('"Image Name"')) continue;
+            const parts = line.split('","').map(p => p.replace(/"/g, '').trim());
+            if (parts.length >= 1) {
+              processName = parts[0];
+              break;
+            }
+          }
+        }
+      } catch {
+        // Ignored
+      }
+    } else {
+      try {
+        const { stdout } = await execFileAsync('lsof', ['-t', `-i:${port}`], { timeout: 5000, windowsHide: true });
+        const parsedPid = parseInt(stdout.trim(), 10);
+        if (!isNaN(parsedPid) && parsedPid > 0) {
+          pid = parsedPid;
+          const { stdout: psOut } = await execFileAsync('ps', ['-p', String(pid), '-o', 'comm='], { timeout: 5000, windowsHide: true });
+          processName = psOut.trim();
+        }
+      } catch {
+        // Ignored
+      }
+    }
+
+    result.push({
+      port,
+      listening: true,
+      pid,
+      processName,
+    });
+  }
+
+  return result;
 }

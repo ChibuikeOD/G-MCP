@@ -12,27 +12,26 @@ import {
   McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 import { fileURLToPath } from 'url';
-import { normalize, resolve } from 'path';
 
 import { listGroupSummaries, isValidGroupId, getToolsForGroup } from './tool-groups.js';
 import { toolExists } from './tools/index.js';
 import { ensureBridgeDaemon, invokeToolViaDaemon } from './daemon-client.js';
-import { gessoLog } from './utils.js';
+import { gessoLog, sameModulePath } from './utils.js';
 
-const SERVER_NAME = 'gesso-router';
+const SERVER_NAME = 'g-mcp-router';
 const SERVER_VERSION = '0.1.0';
 
 const ROUTER_TOOLS = [
   {
-    name: 'list_gesso_tool_groups',
+    name: 'list_godot_mcp_tool_groups',
     description:
-      'List Gesso MCP tool groups (workspace, scenes, editor, playtest_*, deploy, integrations) with counts and when to use each. Call this first to pick a group.',
+      'List G-MCP tool groups (workspace, scenes, editor, playtest_*, deploy, integrations) with counts and when to use each. Call this first to pick a group.',
     inputSchema: { type: 'object' as const, properties: {}, required: [] as string[] },
   },
   {
-    name: 'list_gesso_group_tools',
+    name: 'list_godot_mcp_group_tools',
     description:
-      'List tool names and descriptions for one Gesso group (from list_gesso_tool_groups). Use before call_gesso_tool when unsure of exact tool names.',
+      'List tool names and descriptions for one G-MCP group. Use before call_godot_mcp_tool when unsure of exact tool names.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -46,13 +45,13 @@ const ROUTER_TOOLS = [
     },
   },
   {
-    name: 'call_gesso_tool',
+    name: 'call_godot_mcp_tool',
     description:
-      'Invoke any Gesso tool by name via the shared bridge daemon. Pass JSON arguments matching the tool schema (use list_gesso_group_tools to discover).',
+      'Invoke any G-MCP tool by name via the shared bridge daemon. Pass JSON arguments matching the tool schema.',
     inputSchema: {
       type: 'object' as const,
       properties: {
-        tool: { type: 'string', description: 'Exact Gesso tool name (e.g. run_scene, game_screenshot)' },
+        tool: { type: 'string', description: 'Exact G-MCP tool name (e.g. run_scene, game_screenshot)' },
         arguments: {
           type: 'object',
           description: 'Tool arguments object (default: {})',
@@ -63,9 +62,15 @@ const ROUTER_TOOLS = [
   },
   {
     name: 'get_godot_status',
-    description: 'Check Godot editor/runtime connection to the Gesso bridge.',
+    description: 'Check Godot editor/runtime connection to the G-MCP bridge.',
     inputSchema: { type: 'object' as const, properties: {}, required: [] as string[] },
   },
+] as const;
+
+const LEGACY_ROUTER_TOOLS = [
+  { ...ROUTER_TOOLS[0], name: 'list_gesso_tool_groups' },
+  { ...ROUTER_TOOLS[1], name: 'list_gesso_group_tools' },
+  { ...ROUTER_TOOLS[2], name: 'call_gesso_tool' },
 ] as const;
 
 function textResult(value: unknown) {
@@ -81,7 +86,7 @@ async function main(): Promise<void> {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: ROUTER_TOOLS.map((t) => ({
+    tools: [...ROUTER_TOOLS, ...LEGACY_ROUTER_TOOLS].map((t) => ({
       name: t.name,
       description: t.description,
       inputSchema: t.inputSchema,
@@ -93,18 +98,18 @@ async function main(): Promise<void> {
     const params = (args ?? {}) as Record<string, unknown>;
 
     try {
-      if (name === 'list_gesso_tool_groups') {
+      if (name === 'list_godot_mcp_tool_groups' || name === 'list_gesso_tool_groups') {
         const groups = listGroupSummaries();
         const total = groups.reduce((n, g) => n + g.toolCount, 0);
         return textResult({
           totalTools: total,
           cursorHint:
-            'Enable one grouped gesso-* MCP server for direct tools, or keep using call_gesso_tool (stays under Cursor ~40-tool limit).',
+            'Enable one grouped g-mcp-* MCP server for direct tools, or keep using call_godot_mcp_tool (stays under Cursor ~40-tool limit).',
           groups: groups.map(({ tools, ...meta }) => meta),
         });
       }
 
-      if (name === 'list_gesso_group_tools') {
+      if (name === 'list_godot_mcp_group_tools' || name === 'list_gesso_group_tools') {
         const groupId = String(params.group_id ?? '');
         if (!isValidGroupId(groupId)) {
           throw new McpError(ErrorCode.InvalidParams, `Unknown group_id: ${groupId}`);
@@ -117,13 +122,13 @@ async function main(): Promise<void> {
         });
       }
 
-      if (name === 'call_gesso_tool') {
+      if (name === 'call_godot_mcp_tool' || name === 'call_gesso_tool') {
         const tool = String(params.tool ?? '');
         if (!tool) {
           throw new McpError(ErrorCode.InvalidParams, 'tool is required');
         }
         if (!toolExists(tool)) {
-          throw new McpError(ErrorCode.InvalidParams, `Unknown Gesso tool: ${tool}`);
+          throw new McpError(ErrorCode.InvalidParams, `Unknown G-MCP tool: ${tool}`);
         }
         const toolArgs =
           params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
@@ -153,7 +158,7 @@ async function main(): Promise<void> {
 
 const __filename = fileURLToPath(import.meta.url);
 const isMainModule =
-  process.argv[1] && normalize(resolve(process.argv[1])) === normalize(__filename);
+  process.argv[1] && sameModulePath(process.argv[1], __filename);
 
 if (isMainModule) {
   main().catch((err) => {

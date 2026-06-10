@@ -3,6 +3,7 @@ import {
   normalizeParameters,
   convertCamelToSnakeCase,
   isGodot44OrLater,
+  sameModulePath,
 } from '../src/utils.js';
 
 describe('Gesso MCP Utilities', () => {
@@ -80,6 +81,28 @@ describe('Gesso MCP Utilities', () => {
       expect(isGodot44OrLater('4.7-dev5')).toBe(true);
       expect(isGodot44OrLater('4.3')).toBe(false);
       expect(isGodot44OrLater('3.5')).toBe(false);
+    });
+  });
+
+  describe('sameModulePath', () => {
+    it('compares Windows paths case-insensitively', () => {
+      expect(
+        sameModulePath(
+          'c:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\g-mcp-server\\dist\\index.js',
+          'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\g-mcp-server\\dist\\index.js',
+          'win32'
+        )
+      ).toBe(true);
+    });
+
+    it('keeps non-Windows path comparisons case-sensitive', () => {
+      expect(
+        sameModulePath(
+          '/Users/me/node_modules/g-mcp-server/dist/index.js',
+          '/Users/me/node_modules/G-MCP-Server/dist/index.js',
+          'linux'
+        )
+      ).toBe(false);
     });
   });
 });

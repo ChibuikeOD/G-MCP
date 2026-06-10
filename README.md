@@ -59,104 +59,100 @@ graph TD
 
 ## 🛠️ Installation & Setup
 
-### 1. Build the G-MCP Server
-Clone the repository and install dependencies, then build the TypeScript compiler:
+You can set up G-MCP automatically using our interactive configuration wizard, or perform a manual setup.
+
+### 🚀 Option 1: One-Command Automated Setup (Recommended)
+
+The easiest way to install the Godot addon and configure your coding agent is to use the interactive setup wizard. 
+
+1. **If using G-MCP globally from NPM:**
+   Run the following command in your terminal:
+   ```bash
+   npx g-mcp-server setup
+   ```
+   For faster offline agent startup, install globally first and run the setup wizard from that stable install:
+   ```bash
+   npm install -g g-mcp-server
+   g-mcp-server setup
+   ```
+
+2. **If you cloned the G-MCP repository locally:**
+   Run these commands inside your local `gesso-mcp-server` directory:
+   ```bash
+   npm install
+   npm run build
+   npm run setup:agent
+   ```
+
+---
+
+#### 💡 Important Notes During Setup:
+
+* **Godot Project Path**: When the wizard asks you to *“Enter absolute path to your Godot project,”* you must specify **the exact folder on your hard drive where your `project.godot` file resides** (e.g., `C:/Users/username/Documents/MyGodotGame`).
+* **Automated Addon Copying**: The setup wizard will automatically create the `addons/godot_mcp` folder inside your Godot project and copy the G-MCP Editor Addon and Autoload script directly into it.
+* **Agent Integration**: The wizard will write or merge the required configuration into your preferred coding agent (Claude Desktop, Cursor, Windsurf, Cline, or Continue).
+* **Cursor Tool Limit**: Cursor exposes roughly 40 MCP tools at once, so the wizard installs the small `g-mcp-router` plus one direct `g-mcp-workspace` server. Use the router's `call_godot_mcp_tool` for everything else.
+
+---
+
+#### 🔄 Working on a Different Project?
+
+If you decide to switch and work on a different Godot game project:
+
+* **For Cursor (Project-level)**: Cursor loads settings from your project folder's `.cursor/mcp.json`. Run the setup command again, select your new project, and select **Cursor**. This writes a new config file and installs the addon inside your new project folder. Cursor will automatically use it when you open that project.
+* **For other agents**: Claude Desktop, Windsurf, Cline, and Continue use user-level or workspace-level config files. You **must run the setup command again** (or edit your agent's config manually) to update `GODOT_MCP_PROJECT_ROOT` to point to your new project's path.
+
+---
+
+### 🎮 Enable the Plugin in Godot
+
+Once the setup wizard has finished copying the files:
+
+1. Open your project in the **Godot 4.x Editor**.
+2. Go to **Project** > **Project Settings** > **Plugins**.
+3. Locate **Gesso MCP** (or **G-MCP**) and check the **Enable** box.
+   *(This automatically registers the `MCPRuntime` autoload pointing to `res://addons/godot_mcp/runtime/gesso_runtime.gd` in your project settings).*
+
+---
+
+### 📝 Option 2: Manual Installation (Advanced)
+
+If you prefer to configure G-MCP manually:
+
+#### 1. Build the Server
+Clone the repository and compile the TypeScript:
 ```bash
 cd g-mcp
 npm install
 npm run build
 ```
-This generates compiled JavaScript under `dist/` and copies necessary GDScript runners to `dist/scripts/`.
 
-### 2. Configure the MCP Client
+#### 2. Copy files to Godot
+1. Copy the `src/scripts/gesso_editor_addon` folder to your Godot project's `addons/` directory and rename it to `godot_mcp`.
+2. Copy `src/scripts/gesso_runtime_autoload.gd` to `res://addons/godot_mcp/runtime/gesso_runtime.gd`.
+3. Enable the plugin under **Project Settings > Plugins** in the Godot Editor.
 
-#### Claude Desktop
-Add G-MCP to your configuration file (Windows: `%APPDATA%\Claude\claude_desktop_config.json`, macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`):
-```json
-{
-  "mcpServers": {
-    "g-mcp-server": {
-      "command": "node",
-      "args": ["C:/Users/chibu/OneDrive/Documents/Gesso/g-mcp/dist/index.js"],
-      "env": {
-        "GESSO_PORT": "6505",
-        "GESSO_LOG_LEVEL": "warn"
+#### 3. Manually Configure the MCP Client
+
+Add G-MCP to your agent's configuration file:
+
+* **Claude Desktop** (Windows: `%APPDATA%\Claude\claude_desktop_config.json`, macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`):
+  ```json
+  {
+    "mcpServers": {
+      "g-mcp-server": {
+        "command": "node",
+        "args": ["C:/path/to/gesso-mcp-server/dist/index.js"],
+        "env": {
+          "GODOT_MCP_PROJECT_ROOT": "C:/path/to/your/godot-project-directory-containing-project-godot",
+          "GODOT_MCP_GODOT_PATH": "C:/path/to/Godot_v4.x_console.exe",
+          "GODOT_MCP_PORT": "6505",
+          "GODOT_MCP_LOG_LEVEL": "warn"
+        }
       }
     }
   }
-}
-```
-
-> [!TIP]
-> **Port Customization:** You can change the WebSocket bridge port by setting the `GESSO_PORT` environment variable.
-> **Log Verbosity:** Change `GESSO_LOG_LEVEL` to `debug`, `info`, `warn`, or `error` depending on your debugging requirements.
-
-#### Cursor (grouped servers — recommended)
-
-Cursor exposes only ~**40 MCP tools** per chat. G-MCP registers ~200 tools, so use the **router + groups** layout:
-
-```bash
-cd g-mcp
-npm run build
-npm run mcp:cursor          # writes ../.cursor/mcp.json (router + workspace/scenes/editor)
-npm run mcp:cursor:all      # also writes ../.cursor/mcp.gesso-all-groups.json
-```
-
-| Server | Role |
-|--------|------|
-| **`gesso-router`** | 4 tools: `list_gesso_tool_groups`, `list_gesso_group_tools`, `call_gesso_tool`, `get_godot_status` |
-| **`gesso-workspace`** | Files, scripts, project settings (~16 tools) |
-| **`gesso-scenes`** | Scene tree & assets (~31 tools) |
-| **`gesso-editor`** | Editor play mode, captures, logs (~23 tools) |
-| **`gesso-playtest_*`**, **`gesso-deploy`**, etc. | In `mcp.gesso-all-groups.json` — enable one at a time in MCP settings |
-
-**Usage:** Keep **`gesso-router` enabled**. Ask the model to call `list_gesso_tool_groups`, pick a group, then either `call_gesso_tool` or enable the matching `gesso-<group>` server for direct tools. **Do not enable all group servers at once** (you will exceed the 40-tool cap).
-
-All group servers share one **bridge daemon** (`GESSO_CTRL_CLIENT=1`) on port 6506 — no duplicate WebSocket bridges.
-
-#### Cursor (single monolithic server — legacy)
-
-1. Go to **Cursor Settings** > **Features** > **MCP**.
-2. Add a server with **Command:** `node .../g-mcp/dist/index.js` (no `GESSO_TOOL_GROUP`).
-3. Disable unused tools manually in the MCP UI (required for ~200 tools).
-
----
-
-## 🎮 Godot Project Integration (The Addon)
-
-To access **live editor features** and **runtime debugging**, you must add the G-MCP Editor Addon and Autoload script to your Godot game project.
-
-> [!IMPORTANT]
-> The MCP server looks for `project.godot` to resolve paths. By default, it resolves to the folder where the server process is launched. You can set the target game project directory by defining the `GESSO_PROJECT_ROOT` environment variable in your MCP configuration.
-
-### Installation Steps
-
-1. **Copy the Addon:**
-   Copy the `src/scripts/gesso_editor_addon` folder to your Godot project's `addons` directory and name the folder `godot_mcp`:
-   ```
-   [Your Game Project]/
-   └── addons/
-       └── godot_mcp/
-           ├── plugin.cfg
-           ├── plugin.gd
-           ├── mcp_client.gd
-           ├── tool_executor.gd
-           ├── runtime/
-           ├── tools/
-           └── utils/
-   ```
-
-2. **Copy the Runtime Autoload:**
-   Copy the `src/scripts/gesso_runtime_autoload.gd` file to `res://addons/godot_mcp/runtime/gesso_runtime.gd` inside your project.
-
-3. **Enable the Plugin in Godot:**
-   Open your project in the Godot Editor:
-   - Go to **Project** > **Project Settings** > **Plugins**.
-   - Find **Gesso MCP** and check **Enable**.
-   
-   *Enabling the plugin automatically registers the `MCPRuntime` autoload pointing to `res://addons/godot_mcp/runtime/gesso_runtime.gd`.*
-
----
+  ```
 
 ## 🧰 Complete Tool Catalog
 
@@ -274,12 +270,12 @@ Validate scripts and access visualizer hooks.
 If you start the MCP server and receive a port conflict warning:
 * The server automatically detects stale processes from previous sessions on port 6505 (on Windows) and attempts to release them.
 * If a conflict persists, verify that no other game or editor session is running on port 6505.
-* You can change the bridge port by setting the `GESSO_PORT` environment variable in your client configuration, and adding `--mcp-port=[PORT]` to your Godot command line arguments.
+* You can change the bridge port by setting the `GODOT_MCP_PORT` environment variable in your client configuration, and adding `--mcp-port=[PORT]` to your Godot command line arguments.
 
 ### Godot Executable Not Found
 If headless tools fail with an error indicating Godot cannot be found:
 * Ensure Godot is added to your environment `PATH`.
-* Alternatively, set the `GODOT_PATH` environment variable in your MCP configuration to point directly to your Godot 4 console executable (e.g. `C:\Program Files\Godot\Godot_v4.3-stable_win64_console.exe`).
+* Alternatively, set the `GODOT_MCP_GODOT_PATH` environment variable in your MCP configuration to point directly to your Godot 4 console executable (e.g. `C:\Program Files\Godot\Godot_v4.3-stable_win64_console.exe`). Legacy `GODOT_PATH` is still supported.
 
 ---
 
