@@ -8,6 +8,8 @@
 
 With G-MCP, an AI agent can build features, inspect live scenes, execute GDScript expressions on a running game, take screenshots to visually confirm layouts, dispatch keyboard/mouse input, and debug errors dynamically in real-time.
 
+This repository also serves as the Gesso MCP bridge used for local Godot automation and editor/runtime tooling.
+
 ---
 
 ## Key Features & Capabilities
